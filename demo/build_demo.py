@@ -75,14 +75,15 @@ def probe_duration(path):
 # highlight: None | "hl" | "hot"
 
 FINDING_RE = re.compile(
-    r"^(\S+:\d+:) \[(BLOCKER|WARNING|INFO)\] (QNX\d+) (.*?)(\s\[SDP-verified\])?$")
+    r"^(\S+:\d+:) \[(BLOCKER|WARNING|INFO)\] (QNX\d+) (.*?)"
+    r"(\s\[SDP-verified\])?(\s\[qcc-proven\])?$")
 SUMMARY_RE = re.compile(r"^\d+ blockers, \d+ warnings, \d+ info in \d+ files$")
 
 
 def colorize(line):
     m = FINDING_RE.match(line)
     if m:
-        path, sev, rule, title, verified = m.groups()
+        path, sev, rule, title, verified, proven = m.groups()
         sev_color = {"BLOCKER": C_RED, "WARNING": C_AMBER, "INFO": C_BLUE}[sev]
         spans = [(path + " ", C_BLUE, False, None),
                  (f"[{sev}]", sev_color, True, None),
@@ -90,7 +91,23 @@ def colorize(line):
                  (title, C_WHITE, True, None)]
         if verified:
             spans.append((" [SDP-verified]", C_GREEN_L, True, "hl"))
+        if proven:
+            spans.append((" [qcc-proven]", C_GREEN_L, True, "hl"))
         return spans
+    if line.startswith("qcc probes"):
+        return [(line, C_GREEN_L, True, "hl")]
+    if line.startswith(("--- a/", "+++ b/")):
+        return [(line, C_DIM, True, None)]
+    if line.startswith("@@"):
+        return [(line, C_PURPLE, False, None)]
+    if line.startswith("+"):
+        return [(line, C_GREEN_L, False, None)]
+    if line.startswith("-"):
+        return [(line, C_RED, False, None)]
+    if line.startswith("fixed "):
+        return [(line, C_GREEN_L, True, None)]
+    if line.startswith("dry run:"):
+        return [(line, C_AMBER, True, None)]
     if line.startswith("    fix:"):
         return [("    fix:", C_GREEN, True, None),
                 (line[len("    fix:"):], C_GREEN_L, False, None)]
@@ -295,6 +312,28 @@ def main():
     assert "informationUri" not in sarif_head
     print("scan outputs captured; exit codes", rc1, rc2, rc3)
 
+    # ---- probe + fix runs (also real) --------------------------------
+    out_probe, rc7 = run([sys.executable, "-m", "portwise", "scan",
+                          "samples/linuxy-app", "--sdp", "../qnx800",
+                          "--probe"])
+    assert rc7 == 1 and "9 proven, 0 contradicted, 0 errors" in out_probe, \
+        out_probe[-400:]
+    # fix operates on a copy; the repo sample is never mutated
+    import shutil
+    shutil.rmtree("/tmp/linuxy-app", ignore_errors=True)
+    run(["cp", "-r", "samples/linuxy-app", "/tmp/linuxy-app"])
+    dry_cmd = ("python3 -m portwise scan /tmp/linuxy-app "
+               "--fix --dry-run | head -23")
+    r = subprocess.run(dry_cmd, shell=True, cwd=PORTWISE_DIR,
+                       capture_output=True, text=True)
+    out_dry = r.stdout
+    assert "/home/" not in out_dry and "dry run: no files written" in out_dry
+    out_fix, rc8 = run([sys.executable, "-m", "portwise", "scan",
+                        "/tmp/linuxy-app", "--fix"])
+    assert rc8 == 1 and "4 blockers, 2 warnings, 1 info" in out_fix, \
+        out_fix[-400:]
+    print("probe + fix outputs captured")
+
     blank = [[]]
     t = 0.0
 
@@ -375,6 +414,76 @@ def main():
             per_hot)
     add(term_frame(shown3, box_line=sdp_summary_idx), per_hot)
 
+    # ---- S7 qcc probes ----------------------------------------------
+    dur = scene("s7", 18.0)
+    cmd7 = ("python3 -m portwise scan samples/linuxy-app "
+            "--sdp ../qnx800 --probe")
+    for lines, d, done in typing_states([], cmd7, type_dur):
+        add(term_frame(lines, cursor=True), d)
+    body7 = output_lines(out_probe)
+    chunks7, cur = [], []
+    for ln in body7:
+        cur.append(ln)
+        if ln == []:
+            chunks7.append(cur)
+            cur = []
+    if cur:
+        chunks7.append(cur)
+    reveal7 = min(5.0, dur * 0.3)
+    per7 = reveal7 / len(chunks7)
+    shown7 = [command_line(cmd7)]
+    for chunk in chunks7:
+        shown7 = shown7 + chunk
+        add(term_frame(shown7), per7)
+    max_lines = (TERM_H - TITLEBAR_H - 40) // LINE_H
+    first_visible = len(shown7) - max_lines
+    proven_idx = [i for i, spans in enumerate(shown7)
+                  if any("qcc-proven" in s[0] for s in spans)
+                  and i >= first_visible]
+    probe_summary_idx = len(shown7) - 1
+    remaining = dur - type_dur - reveal7
+    cycle = proven_idx + [probe_summary_idx]
+    per_hot = remaining / (len(cycle) + 1)
+    for idx in cycle:
+        add(term_frame(shown7, hot_line=idx,
+                       box_line=probe_summary_idx
+                       if idx == probe_summary_idx else None), per_hot)
+    add(term_frame(shown7, box_line=probe_summary_idx), per_hot)
+
+    # ---- S8 auto-fix --------------------------------------------------
+    dur = scene("s8", 21.0)
+    cmd8a = "cp -r samples/linuxy-app /tmp/linuxy-app"
+    for lines, d, done in typing_states([], cmd8a, 1.2):
+        add(term_frame(lines, cursor=True), d)
+    shown8 = [command_line(cmd8a)]
+    add(term_frame(shown8), 0.6)
+    for lines, d, done in typing_states(shown8, dry_cmd, 2.0):
+        add(term_frame(lines, cursor=True), d)
+    shown8 = shown8 + [command_line(dry_cmd)] + output_lines(out_dry)
+    dry_hold = dur * 0.42
+    add(term_frame(shown8), dry_hold)
+    cmd8b = "python3 -m portwise scan /tmp/linuxy-app --fix"
+    shown8b = [command_line(cmd8b)]
+    for lines, d, done in typing_states([], cmd8b, 1.5):
+        add(term_frame(lines, cursor=True), d)
+    body8 = output_lines(out_fix)
+    chunks8, cur = [], []
+    for ln in body8:
+        cur.append(ln)
+        if ln == []:
+            chunks8.append(cur)
+            cur = []
+    if cur:
+        chunks8.append(cur)
+    fix_summary_idx = len(shown8b) + len(body8) - 1
+    rest8 = dur - 1.2 - 0.6 - 2.0 - dry_hold - 1.5
+    reveal8 = rest8 * 0.55
+    per8 = reveal8 / len(chunks8)
+    for chunk in chunks8:
+        shown8b = shown8b + chunk
+        add(term_frame(shown8b), per8)
+    add(term_frame(shown8b, box_line=fix_summary_idx), rest8 - reveal8)
+
     # ---- S4 clean scan ----------------------------------------------
     dur = scene("s4", 8.0)
     cmd4 = "python3 -m portwise scan samples/clean-posix-app"
@@ -405,14 +514,15 @@ def main():
     add(card_frame("qnx-portwise", [
         ("Know what breaks — with proof from your own SDP — before you port.",
          40, C_WHITE, True),
-        ("54 rules · SDP-verified findings · JSON / SARIF · tutorial included",
+        ("54 rules · SDP-verified · qcc-proven · auto-fix · JSON / SARIF",
          32, C_DIM, False),
+        ("github.com/adamlawcce-source/qnx-portwise", 30, C_GREEN_L, True),
     ]), dur)
 
     total = t
     print(f"scenes: {scene_durs}")
     print(f"total duration: {total:.1f}s, frames: {len(segments)}")
-    assert total < 178, "over 3 minutes!"
+    assert total < 175, "over 2:55!"
 
     # ---- captions (ASS) ----------------------------------------------
     captions = {
@@ -441,6 +551,14 @@ def main():
               "headers and libraries, and none are contradicted. "
               "You are not trusting a checklist. "
               "You are reading evidence from your own toolchain.",
+        "s7": "Header checks are evidence. Compiler probes are proof. "
+              "With the probe flag, portwise test-compiles each claim "
+              "with the real qcc cross compiler. "
+              "Nine findings: qcc-proven. Zero contradicted.",
+        "s8": "The mechanical fixes need no human. "
+              "Dry run shows the exact diff first. "
+              "Apply it, and blockers drop from ten to four. "
+              "What remains genuinely needs source changes.",
         "s4": "And when a project is already portable, it says so. "
               "No findings, exit code zero, ready for CI.",
         "s5": "The repository includes a step-by-step tutorial that ports "
@@ -456,7 +574,7 @@ def main():
         s = sec % 60
         return f"{h}:{m:02d}:{s:05.2f}"
 
-    def caption_chunks(text, max_len=64):
+    def caption_chunks(text, max_len=95):
         sentences = re.split(r"(?<=[.?:]) ", text)
         chunks = []
         for sent in sentences:
@@ -512,7 +630,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     # ---- audio track: scene clips padded to scene durations ----------
     audio_parts = []
-    for sid in ["s1", "s2", "s3", "s4", "s5", "s6"]:
+    for sid in ["s1", "s2", "s3", "s7", "s8", "s4", "s5", "s6"]:
         part = os.path.join(DEMO_DIR, "audio", f"{sid}_padded.wav")
         # 0.3s lead-in silence, clip, pad to scene duration
         subprocess.run(

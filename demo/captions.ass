@@ -12,36 +12,41 @@ Style: Default,DejaVu Sans,44,&H00FFFFFF,&H000000FF,&H00000000,&HA0000000,-1,0,0
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.30,0:00:04.52,Default,,0,0,0,,Will your Linux C/C++ application port to QNX 8.0?
-Dialogue: 0,0:00:04.52,0:00:09.75,Default,,0,0,0,,qnx-portwise is a host-side scanner that answers that\Nquestion
-Dialogue: 0,0:00:09.75,0:00:12.62,Default,,0,0,0,,before you cross-compile anything.
+Dialogue: 0,0:00:04.52,0:00:11.86,Default,,0,0,0,,qnx-portwise is a host-side scanner that answers that\Nquestion before you cross-compile
+Dialogue: 0,0:00:11.86,0:00:12.62,Default,,0,0,0,,anything.
 Dialogue: 0,0:00:13.82,0:00:16.38,Default,,0,0,0,,Here is a small Linux project:
-Dialogue: 0,0:00:16.38,0:00:19.11,Default,,0,0,0,,epoll, timerfd, systemd, procfs.
-Dialogue: 0,0:00:19.11,0:00:23.38,Default,,0,0,0,,One command scans the sources and the build files.
-Dialogue: 0,0:00:23.38,0:00:25.68,Default,,0,0,0,,Ten blockers, two warnings.
-Dialogue: 0,0:00:25.68,0:00:31.15,Default,,0,0,0,,Every finding names the file and line, explains why it\Nbreaks on
-Dialogue: 0,0:00:31.15,0:00:34.39,Default,,0,0,0,,QNX, and suggests the QNX replacement:
-Dialogue: 0,0:00:34.39,0:00:39.43,Default,,0,0,0,,poll or ionotify instead of epoll, timer_create with\Npulses
-Dialogue: 0,0:00:39.43,0:00:43.35,Default,,0,0,0,,instead of timerfd, sysconf instead of procfs.
-Dialogue: 0,0:00:43.35,0:00:46.00,Default,,0,0,0,,It also catches build problems:
-Dialogue: 0,0:00:46.00,0:00:51.37,Default,,0,0,0,,link flags that do not exist on QNX, and missing QNX\Nlibraries,
-Dialogue: 0,0:00:51.37,0:00:54.02,Default,,0,0,0,,like libsocket and libfsnotify.
-Dialogue: 0,0:00:55.22,0:00:57.55,Default,,0,0,0,,But a rule list can go stale.
-Dialogue: 0,0:00:57.55,0:01:02.71,Default,,0,0,0,,So portwise can check its own findings against a real,\Ninstalled
-Dialogue: 0,0:01:02.71,0:01:03.67,Default,,0,0,0,,QNX SDP 8.0.
-Dialogue: 0,0:01:03.67,0:01:07.78,Default,,0,0,0,,38 of its 54 rules carry a claim that can be tested
-Dialogue: 0,0:01:07.78,0:01:08.82,Default,,0,0,0,,mechanically:
-Dialogue: 0,0:01:08.82,0:01:13.81,Default,,0,0,0,,a header that should be absent, a library that should\Nexist, a
-Dialogue: 0,0:01:13.81,0:01:16.31,Default,,0,0,0,,symbol that should be declared.
-Dialogue: 0,0:01:16.31,0:01:21.30,Default,,0,0,0,,Point it at your SDP, and each finding is marked SDP-\Nverified,
-Dialogue: 0,0:01:21.30,0:01:25.81,Default,,0,0,0,,or downgraded if the installed SDP contradicts the rule.
-Dialogue: 0,0:01:25.81,0:01:30.48,Default,,0,0,0,,Here, 9 of 13 findings are verified against the actual SDP
-Dialogue: 0,0:01:30.48,0:01:34.42,Default,,0,0,0,,headers and libraries, and none are contradicted.
-Dialogue: 0,0:01:34.42,0:01:37.08,Default,,0,0,0,,You are not trusting a checklist.
-Dialogue: 0,0:01:37.08,0:01:41.02,Default,,0,0,0,,You are reading evidence from your own toolchain.
-Dialogue: 0,0:01:42.22,0:01:46.72,Default,,0,0,0,,And when a project is already portable, it says so.
-Dialogue: 0,0:01:46.72,0:01:50.42,Default,,0,0,0,,No findings, exit code zero, ready for CI.
-Dialogue: 0,0:01:51.62,0:01:56.82,Default,,0,0,0,,The repository includes a step-by-step tutorial that ports\Nthis
-Dialogue: 0,0:01:56.82,0:02:01.85,Default,,0,0,0,,sample to a clean scan and a qcc cross-compile, plus JSON\Nand
-Dialogue: 0,0:02:01.85,0:02:04.90,Default,,0,0,0,,SARIF output for your build pipeline.
-Dialogue: 0,0:02:06.10,0:02:07.26,Default,,0,0,0,,qnx-portwise.
-Dialogue: 0,0:02:07.26,0:02:12.98,Default,,0,0,0,,Know what breaks, with proof from your own SDP, before you\Nport.
+Dialogue: 0,0:00:16.38,0:00:19.10,Default,,0,0,0,,epoll, timerfd, systemd, procfs.
+Dialogue: 0,0:00:19.10,0:00:23.36,Default,,0,0,0,,One command scans the sources and the build files.
+Dialogue: 0,0:00:23.36,0:00:25.66,Default,,0,0,0,,Ten blockers, two warnings.
+Dialogue: 0,0:00:25.66,0:00:33.32,Default,,0,0,0,,Every finding names the file and line, explains why it\Nbreaks on QNX, and suggests the QNX
+Dialogue: 0,0:00:33.32,0:00:34.35,Default,,0,0,0,,replacement:
+Dialogue: 0,0:00:34.35,0:00:42.44,Default,,0,0,0,,poll or ionotify instead of epoll, timer_create with\Npulses instead of timerfd, sysconf instead
+Dialogue: 0,0:00:42.44,0:00:43.29,Default,,0,0,0,,of procfs.
+Dialogue: 0,0:00:43.29,0:00:45.93,Default,,0,0,0,,It also catches build problems:
+Dialogue: 0,0:00:45.93,0:00:54.02,Default,,0,0,0,,link flags that do not exist on QNX, and missing QNX\Nlibraries, like libsocket and libfsnotify.
+Dialogue: 0,0:00:55.22,0:00:57.54,Default,,0,0,0,,But a rule list can go stale.
+Dialogue: 0,0:00:57.54,0:01:03.71,Default,,0,0,0,,So portwise can check its own findings against a real,\Ninstalled QNX SDP 8.0.
+Dialogue: 0,0:01:03.71,0:01:08.91,Default,,0,0,0,,38 of its 54 rules carry a claim that can be tested\Nmechanically:
+Dialogue: 0,0:01:08.91,0:01:16.44,Default,,0,0,0,,a header that should be absent, a library that should\Nexist, a symbol that should be declared.
+Dialogue: 0,0:01:16.44,0:01:23.89,Default,,0,0,0,,Point it at your SDP, and each finding is marked SDP-\Nverified, or downgraded if the installed
+Dialogue: 0,0:01:23.89,0:01:25.89,Default,,0,0,0,,SDP contradicts the rule.
+Dialogue: 0,0:01:25.89,0:01:33.41,Default,,0,0,0,,Here, 9 of 13 findings are verified against the actual SDP\Nheaders and libraries, and none are
+Dialogue: 0,0:01:33.41,0:01:34.45,Default,,0,0,0,,contradicted.
+Dialogue: 0,0:01:34.45,0:01:37.10,Default,,0,0,0,,You are not trusting a checklist.
+Dialogue: 0,0:01:37.10,0:01:41.02,Default,,0,0,0,,You are reading evidence from your own toolchain.
+Dialogue: 0,0:01:42.22,0:01:44.37,Default,,0,0,0,,Header checks are evidence.
+Dialogue: 0,0:01:44.37,0:01:46.44,Default,,0,0,0,,Compiler probes are proof.
+Dialogue: 0,0:01:46.44,0:01:53.44,Default,,0,0,0,,With the probe flag, portwise test-compiles each claim\Nwith the real qcc cross compiler.
+Dialogue: 0,0:01:53.44,0:01:54.55,Default,,0,0,0,,Nine findings:
+Dialogue: 0,0:01:54.55,0:01:55.43,Default,,0,0,0,,qcc-proven.
+Dialogue: 0,0:01:55.43,0:01:56.86,Default,,0,0,0,,Zero contradicted.
+Dialogue: 0,0:02:00.22,0:02:02.98,Default,,0,0,0,,The mechanical fixes need no human.
+Dialogue: 0,0:02:02.98,0:02:05.75,Default,,0,0,0,,Dry run shows the exact diff first.
+Dialogue: 0,0:02:05.75,0:02:09.30,Default,,0,0,0,,Apply it, and blockers drop from ten to four.
+Dialogue: 0,0:02:09.30,0:02:12.78,Default,,0,0,0,,What remains genuinely needs source changes.
+Dialogue: 0,0:02:21.22,0:02:25.72,Default,,0,0,0,,And when a project is already portable, it says so.
+Dialogue: 0,0:02:25.72,0:02:29.42,Default,,0,0,0,,No findings, exit code zero, ready for CI.
+Dialogue: 0,0:02:30.62,0:02:38.16,Default,,0,0,0,,The repository includes a step-by-step tutorial that ports\Nthis sample to a clean scan and a
+Dialogue: 0,0:02:38.16,0:02:43.90,Default,,0,0,0,,qcc cross-compile, plus JSON and SARIF output for your\Nbuild pipeline.
+Dialogue: 0,0:02:45.10,0:02:46.26,Default,,0,0,0,,qnx-portwise.
+Dialogue: 0,0:02:46.26,0:02:51.98,Default,,0,0,0,,Know what breaks, with proof from your own SDP, before you\Nport.

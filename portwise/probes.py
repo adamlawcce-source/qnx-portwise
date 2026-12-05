@@ -261,6 +261,9 @@ def run_probes(findings, sdp_root, arch, timeout=DEFAULT_TIMEOUT):
     if not keys:
         return list(findings), report
 
+    # qcc spawns cc1 with paths derived from QNX_HOST/QNX_TARGET; a relative
+    # SDP root breaks once the compiler changes directory, so absolutize.
+    sdp_root = os.path.abspath(str(sdp_root))
     qcc = qcc_path(sdp_root)
     variant = VARIANTS.get(arch)
     verdicts = {}
