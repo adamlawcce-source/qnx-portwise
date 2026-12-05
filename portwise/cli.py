@@ -11,7 +11,7 @@ from .scanner import scan
 from .version import __version__
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
-TOOL_URI = "https://github.com/freebuff/qnx-portwise"
+TOOL_URI = "https://github.com/adamlawcce-source/qnx-portwise"
 SARIF_LEVEL = {"blocker": "error", "warning": "warning", "info": "note"}
 FORMATS = {"text": None, "json": None, "sarif": None}
 
