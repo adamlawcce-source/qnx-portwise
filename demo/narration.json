@@ -1,0 +1,8 @@
+{
+ "s1": "Will your Linux C or C plus plus application port to QNX 8.0? qnx-portwise is a host-side scanner that answers that question before you cross-compile anything.",
+ "s2": "Here is a small Linux project: epoll, timerfd, systemd, procfs. One command scans the sources and the build files. Ten blockers, two warnings. Every finding names the file and line, explains why it breaks on QNX, and suggests the QNX replacement: poll or ionotify instead of epoll, timer create with pulses instead of timerfd, sysconf instead of procfs. It also catches build problems: link flags that do not exist on QNX, and missing QNX libraries, like libsocket and libfsnotify.",
+ "s3": "But a rule list can go stale. So portwise can check its own findings against a real, installed QNX SDP 8.0. Thirty-eight of its fifty-four rules carry a claim that can be tested mechanically: a header that should be absent, a library that should exist, a symbol that should be declared. Point it at your SDP, and each finding is marked SDP-verified, or downgraded if the installed SDP contradicts the rule. Here, nine of thirteen findings are verified against the actual SDP headers and libraries, and none are contradicted. You are not trusting a checklist. You are reading evidence from your own toolchain.",
+ "s4": "And when a project is already portable, it says so. No findings, exit code zero, ready for C I.",
+ "s5": "The repository includes a step-by-step tutorial that ports this sample to a clean scan and a qcc cross-compile, plus JSON and SARIF output for your build pipeline.",
+ "s6": "qnx-portwise. Know what breaks, with proof from your own SDP, before you port."
+}

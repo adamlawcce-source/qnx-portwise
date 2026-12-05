@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+demo/audio/
+demo/frames/
+demo/pylibs/
+*.mp4

@@ -1,0 +1,6 @@
+file '/home/hatch/workspace/qnx-hackathon/portwise/demo/audio/s1_padded.wav'
+file '/home/hatch/workspace/qnx-hackathon/portwise/demo/audio/s2_padded.wav'
+file '/home/hatch/workspace/qnx-hackathon/portwise/demo/audio/s3_padded.wav'
+file '/home/hatch/workspace/qnx-hackathon/portwise/demo/audio/s4_padded.wav'
+file '/home/hatch/workspace/qnx-hackathon/portwise/demo/audio/s5_padded.wav'
+file '/home/hatch/workspace/qnx-hackathon/portwise/demo/audio/s6_padded.wav'
