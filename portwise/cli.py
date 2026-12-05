@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 
+from .fixes import apply_fixes, format_plan, plan_fixes
 from .rules import RULES_BY_ID
 from .scanner import scan
 from .version import __version__
@@ -45,6 +46,22 @@ def build_parser():
         default="aarch64le",
         help="target architecture whose lib directory is checked (default: aarch64le)",
     )
+    scan_parser.add_argument(
+        "--probe",
+        action="store_true",
+        help="compile/link a minimal qcc probe for each rule that has one "
+        "(requires an SDP; prove or contradict the finding)",
+    )
+    scan_parser.add_argument(
+        "--fix",
+        action="store_true",
+        help="apply safe, mechanical fixes to build files, then re-scan",
+    )
+    scan_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --fix: print unified diffs and write nothing",
+    )
     return parser
 
 
@@ -60,6 +77,8 @@ def format_text(result):
             lines.append("")
         for finding in findings:
             suffix = " [SDP-verified]" if finding.sdp_status == "verified" else ""
+            if finding.probe_status == "proven":
+                suffix += " [qcc-proven]"
             lines.append(
                 "%s:%d: [%s] %s %s%s"
                 % (
@@ -96,6 +115,8 @@ def format_text(result):
                 result.sdp_contradicted_count,
             )
         )
+    if result.probe is not None:
+        lines.append(result.probe.summary(result.findings, result.sdp.arch))
     return "\n".join(lines) + "\n"
 
 
@@ -116,6 +137,17 @@ def format_json(result):
             "files": result.files_scanned,
             "sdp_verified": result.sdp_verified_count,
             "sdp_contradicted": result.sdp_contradicted_count,
+            "qcc_probes": (
+                {
+                    "proven": result.probe_proven_count,
+                    "contradicted": result.probe_contradicted_count,
+                    "errors": result.probe_error_count,
+                    "unchecked": result.probe_unchecked_count,
+                    "error": result.probe.error or None,
+                }
+                if result.probe is not None
+                else None
+            ),
         },
         "findings": [
             {
@@ -128,6 +160,7 @@ def format_json(result):
                 "fix": f.fix,
                 "confidence": f.confidence,
                 "sdp_status": f.sdp_status,
+                "probe_status": f.probe_status,
                 "guarded": f.guarded,
             }
             for f in result.findings
@@ -140,6 +173,12 @@ def _sarif_message(finding):
     message = "%s\n\nfix: %s" % (finding.explanation, finding.fix)
     if finding.sdp_status == "verified":
         message += " (SDP-verified against installed SDP)"
+    if finding.probe_status == "proven":
+        message += " (qcc-proven against installed SDP)"
+    elif finding.probe_status == "contradicted":
+        message += " (qcc probe contradicted this rule; downgraded)"
+    elif finding.probe_status == "error":
+        message += " (qcc probe could not run)"
     return message
 
 
@@ -222,6 +261,19 @@ def _valid_sdp(path):
     return (path / "target" / "qnx" / "usr" / "include").is_dir()
 
 
+def _change_lines(changes, root):
+    lines = []
+    for change in changes:
+        rel = os.path.relpath(str(change.path), root).replace(os.sep, "/")
+        detail = "; ".join(change.descriptions) or "updated"
+        lines.append("fixed %s: %s" % (rel, detail))
+    return lines
+
+
+def _skipped_lines(skipped):
+    return ["skipped %s: %s" % (key, reason) for key, reason in skipped]
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -232,7 +284,17 @@ def main(argv=None):
             print("error: not a directory: %s" % target, file=sys.stderr)
             return 2
 
+        if args.dry_run and not args.fix:
+            print("error: --dry-run requires --fix", file=sys.stderr)
+            return 2
+
         sdp_path = _resolve_sdp(args)
+        if args.probe and sdp_path is None:
+            print(
+                "error: --probe requires a QNX SDP (--sdp or $QNX_TARGET)",
+                file=sys.stderr,
+            )
+            return 2
         if sdp_path is not None and not _valid_sdp(sdp_path):
             print(
                 "error: not a QNX SDP root (missing target/qnx/usr/include): %s"
@@ -241,7 +303,43 @@ def main(argv=None):
             )
             return 2
 
-        result = scan(target, sdp=sdp_path, arch=args.arch)
+        result = scan(
+            target, sdp=sdp_path, arch=args.arch, probe=args.probe
+        )
+        if not args.fix:
+            sys.stdout.write(FORMATTERS[args.format](result))
+            return 1 if result.blocker_count else 0
+
+        # --fix: plan, then either print diffs (--dry-run) or write and
+        # re-scan.  The change log goes to stderr for machine formats so
+        # stdout stays a single parseable document.
+        log = sys.stderr if args.format != "text" else sys.stdout
+        plan = plan_fixes(result)
+        if args.dry_run:
+            diff = format_plan(plan, result.root)
+            if diff:
+                log.write(diff)
+                if not diff.endswith("\n"):
+                    log.write("\n")
+            else:
+                log.write("no safe fixes to apply\n")
+            log.write("dry run: no files written\n")
+            log.flush()
+            sys.stdout.write(FORMATTERS[args.format](result))
+            return 1 if result.blocker_count else 0
+
+        applied = apply_fixes(plan)
+        for line in _change_lines(applied, result.root):
+            log.write(line + "\n")
+        for line in _skipped_lines(plan.skipped):
+            log.write(line + "\n")
+        if not applied:
+            log.write("no safe fixes to apply\n")
+        log.flush()
+
+        result = scan(
+            target, sdp=sdp_path, arch=args.arch, probe=args.probe
+        )
         sys.stdout.write(FORMATTERS[args.format](result))
         return 1 if result.blocker_count else 0
 

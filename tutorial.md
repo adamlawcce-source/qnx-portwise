@@ -588,7 +588,82 @@ You can repeat the build for x86_64 with `-Vgcc_ntox86_64`; note that the
 `--arch` option of the scanner is a separate choice, used only to pick which
 `lib` directory is checked.
 
-## 7. Honest limits and next steps
+## 7. Prove findings and auto-fix build files
+
+Two options shorten the loop. `--probe` asks the real `qcc` from your SDP to
+compile and link a minimal probe for each testable rule, so a blocker is
+backed by the compiler rather than by a header grep:
+
+```sh
+python3 -m portwise scan samples/linuxy-app --sdp ~/qnx800 --probe
+```
+
+Real output (abridged; the probes add about a second):
+
+```
+samples/linuxy-app/Makefile:5: [BLOCKER] QNX038 -lrt is not needed and not available on QNX [SDP-verified] [qcc-proven]
+    QNX has no librt.so; the POSIX realtime functions live in libc.
+    fix: remove `-lrt` from the link line
+
+samples/linuxy-app/main.c:20: [BLOCKER] QNX001 epoll is not available on QNX [SDP-verified] [qcc-proven]
+    QNX has no epoll API; ionotify() is the kernel counterpart of epoll.
+
+10 blockers, 2 warnings, 1 info in 3 files
+SDP: /home/you/qnx800 (aarch64le) — 9 of 13 findings SDP-verified, 0 contradicted
+qcc probes (aarch64le): 9 proven, 0 contradicted, 0 errors
+```
+
+The inotify and socket findings are proven too, but by a *positive control*:
+the probe is the suggested `-l fsnotify` / `-l socket`, and it links. A probe
+that unexpectedly succeeds (for an absence rule) or fails (for a link rule)
+is reported as contradicted, downgraded to info, and kept — never silently
+dropped. A broken toolchain reports probe errors and never counts them as
+proof.
+
+`--fix` applies the safe build-file edits for you. Always preview first, and
+work on a copy so the sample stays intact:
+
+```sh
+cp -a samples/linuxy-app /tmp/linuxy-app-autofix
+python3 -m portwise scan /tmp/linuxy-app-autofix --sdp ~/qnx800 --fix --dry-run
+```
+
+Real output:
+
+```
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,7 +1,7 @@
+-set(CMAKE_CXX_STANDARD 14)
++set(CMAKE_CXX_STANDARD 17)
+--- a/Makefile
++++ b/Makefile
+@@ -2,7 +2,7 @@
+-LIBS     = -lrt -ldl -lpthread
++LIBS     = -l fsnotify -l socket
+
+dry run: no files written
+```
+
+Nothing was written. Drop `--dry-run` to apply:
+
+```sh
+python3 -m portwise scan /tmp/linuxy-app-autofix --sdp ~/qnx800 --fix
+```
+
+```
+fixed CMakeLists.txt: raised the C++ standard to C++17
+fixed Makefile: removed `-lrt` from the link line; removed `-ldl` from the link line; removed `-lpthread` from the link line; appended `-l fsnotify` to LIBS; appended `-l socket` to LIBS
+...
+4 blockers, 2 warnings, 1 info in 3 files
+```
+
+The source-level blockers (epoll, timerfd, systemd, `/proc`) remain, because
+`--fix` never rewrites C code; section 4 is still the way to fix those. Running
+`--fix` again prints `no safe fixes to apply`. Exit code 2 is returned for
+`--dry-run` without `--fix`, or for `--probe` without an SDP.
+
+## 8. Honest limits and next steps
 
 - **Pattern matching, not a compiler.** `qnx-portwise` uses regular
   expressions over source and build files. It does not preprocess, expand
@@ -609,6 +684,13 @@ You can repeat the build for x86_64 with `-Vgcc_ntox86_64`; note that the
   framework), io-sock contents, `qnxsoftwarecenter_clt` flags and package ids
   vary by SDP release and patch level. When in doubt, check your installed
   headers and `qcc --version` output.
+- **`--probe` proves compile/link behaviour, not runtime behaviour.** It runs
+  the real qcc on one minimal program per rule for the selected SDP and arch;
+  it does not build your app, run it, or prove anything about another SDP or
+  architecture.
+- **`--fix` edits build files only.** It never rewrites source, and bare `rt`,
+  `dl`, `pthread` names inside `target_link_libraries()` are not detected or
+  fixed today (the rules match the `-l` form).
 - **Next steps.** Run the scanner on your own project, fix blockers first,
   re-scan, then cross-compile. Use `--format sarif` to feed findings into your
   CI, and `--sdp` to keep the rule set honest against the SDP you actually

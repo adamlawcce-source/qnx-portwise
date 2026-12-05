@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .probes import ProbeReport, run_probes
 from .rules import INFO, RULES, RULES_BY_ID, Rule
 
 CODE_EXTS = {".c", ".h", ".cpp", ".hpp", ".cc", ".cxx"}
@@ -36,6 +37,7 @@ class Finding:
     fix: str
     guarded: bool = False
     sdp_status: str = "unchecked"  # verified | contradicted | unchecked
+    probe_status: str = "unchecked"  # proven | contradicted | error | unchecked
 
     def as_dict(self):
         return {
@@ -49,6 +51,7 @@ class Finding:
             "fix": self.fix,
             "guarded": self.guarded,
             "sdp_status": self.sdp_status,
+            "probe_status": self.probe_status,
         }
 
 
@@ -58,6 +61,7 @@ class ScanResult:
     findings: list
     files_scanned: int
     sdp: object = None  # Sdp verifier, or None outside SDP mode
+    probe: object = None  # ProbeReport when --probe ran, else None
 
     @property
     def blocker_count(self):
@@ -82,6 +86,24 @@ class ScanResult:
     @property
     def sdp_contradicted_count(self):
         return sum(1 for f in self.findings if f.sdp_status == "contradicted")
+
+    @property
+    def probe_proven_count(self):
+        return sum(1 for f in self.findings if f.probe_status == "proven")
+
+    @property
+    def probe_contradicted_count(self):
+        return sum(
+            1 for f in self.findings if f.probe_status == "contradicted"
+        )
+
+    @property
+    def probe_error_count(self):
+        return sum(1 for f in self.findings if f.probe_status == "error")
+
+    @property
+    def probe_unchecked_count(self):
+        return sum(1 for f in self.findings if f.probe_status == "unchecked")
 
     def by_file(self):
         grouped = {}
@@ -389,14 +411,18 @@ def _apply_sdp(findings, sdp):
     return annotated
 
 
-def scan(project_dir, sdp=None, arch="aarch64le"):
+def scan(project_dir, sdp=None, arch="aarch64le", probe=False):
     """Scan *project_dir* and return a ScanResult.
 
     When *sdp* is given it must point at an SDP root (or an Sdp instance); each
-    finding is then self-verified against that installation.
+    finding is then self-verified against that installation.  With *probe*
+    true the installed qcc is asked to compile/link a minimal probe for every
+    finding whose rule has one; that requires an SDP.
     """
     root = Path(project_dir)
     verifier = sdp if isinstance(sdp, Sdp) else (Sdp(sdp, arch) if sdp else None)
+    if probe and verifier is None:
+        raise ValueError("--probe requires a QNX SDP")
     sources = []  # (path, is_build, text)
     for path, is_build in discover_files(root):
         text = _read_text(path)
@@ -430,11 +456,15 @@ def scan(project_dir, sdp=None, arch="aarch64le"):
     findings = _dedupe(findings)
     if verifier is not None:
         findings = _apply_sdp(findings, verifier)
+    probe_report = None
+    if probe:
+        findings, probe_report = run_probes(findings, verifier.root, arch)
     return ScanResult(
         root=str(root),
         findings=findings,
         files_scanned=len(sources),
         sdp=verifier,
+        probe=probe_report,
     )
 
 

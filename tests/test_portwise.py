@@ -1,5 +1,6 @@
 """Tests for qnx-portwise against samples, a fake SDP and the output formats."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -467,6 +468,306 @@ class OutputFormatTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn("SDP:", proc.stdout)
         self.assertIn("aarch64le", proc.stdout)
+
+
+def run_cli(target, extra=(), env=None):
+    environment = os.environ.copy()
+    environment.pop("QNX_TARGET", None)
+    if env:
+        environment.update(env)
+    return subprocess.run(
+        [sys.executable, "-m", "portwise", "scan", str(target)] + list(extra),
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+    )
+
+
+def tree_hashes(root):
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+FAKE_QCC = '''#!{python}
+import json, os, sys, time
+CONFIG = {config!r}
+src = [a for a in sys.argv[1:] if a.endswith(".c")][-1]
+name = os.path.splitext(os.path.basename(src))[0]
+with open(CONFIG) as handle:
+    outcomes = json.load(handle)
+mode = outcomes.get(name, "pass")
+if mode == "hang":
+    time.sleep(10)
+if mode == "fail":
+    sys.stderr.write("fake qcc: undefined reference to `%s'\\n" % name)
+    sys.exit(1)
+sys.exit(0)
+'''
+
+
+def build_probe_fixture(base, outcomes):
+    """Fake SDP + fake qcc + a tiny project for probe tests.
+
+    *outcomes* maps probe source basename to pass|fail|hang; anything else
+    (including the control compile) passes.
+    """
+    sdp_root = base / "sdp"
+    include = sdp_root / "target" / "qnx" / "usr" / "include"
+    (include / "sys").mkdir(parents=True)
+    (include / "sys" / "inotify.h").write_text("/* fake inotify */\n")
+    lib = sdp_root / "target" / "qnx" / "aarch64le" / "lib"
+    lib.mkdir(parents=True)
+    for name in ("libfsnotify.so", "libsocket.so", "libregex.so"):
+        (lib / name).write_text("")
+
+    config = sdp_root / "probe-outcomes.json"
+    config.write_text(json.dumps(outcomes))
+    qcc = sdp_root / "host" / "linux" / "x86_64" / "usr" / "bin" / "qcc"
+    qcc.parent.mkdir(parents=True)
+    qcc.write_text(FAKE_QCC.format(python=sys.executable, config=str(config)))
+    qcc.chmod(0o755)
+
+    project = base / "app"
+    project.mkdir()
+    (project / "main.c").write_text(
+        "#include <sys/epoll.h>\n"
+        "#include <sys/inotify.h>\n"
+        "int main(void) {\n"
+        "    epoll_create1(0);\n"
+        "    inotify_init1(0);\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    return sdp_root, project
+
+
+def by_key(result, key):
+    rule_id = RULES_BY_KEY[key].id
+    return [f for f in result.findings if f.rule_id == rule_id]
+
+
+class ProbeVerdictTests(unittest.TestCase):
+    def fixture(self, outcomes):
+        tempdir = Path(tempfile.mkdtemp(prefix="portwise-probe-test-"))
+        self.addCleanup(shutil.rmtree, tempdir, ignore_errors=True)
+        return build_probe_fixture(tempdir, outcomes)
+
+    def test_must_fail_failure_is_proven(self):
+        sdp_root, project = self.fixture({"epoll": "fail"})
+        result = scan(project, sdp=sdp_root, probe=True)
+        epoll = by_key(result, "epoll")[0]
+        self.assertEqual(epoll.probe_status, "proven")
+        self.assertEqual(epoll.severity, "blocker")
+        # epoll's must-fail probe failed as predicted; the inotify positive
+        # control (must-succeed) linked, so both findings are proven.
+        self.assertEqual(result.probe_proven_count, 2)
+        self.assertEqual(result.probe_error_count, 0)
+
+    def test_must_fail_success_is_contradicted_and_downgraded(self):
+        sdp_root, project = self.fixture({})  # every probe exits 0
+        result = scan(project, sdp=sdp_root, probe=True)
+        epoll = by_key(result, "epoll")[0]
+        self.assertEqual(epoll.probe_status, "contradicted")
+        self.assertEqual(epoll.severity, "info")
+        self.assertIn("does not block the build", epoll.explanation)
+        # never dropped
+        self.assertEqual(len(by_key(result, "epoll")), 1)
+        self.assertEqual(result.probe_contradicted_count, 1)
+
+    def test_positive_control_success_is_proven(self):
+        sdp_root, project = self.fixture({"epoll": "fail"})
+        result = scan(project, sdp=sdp_root, probe=True)
+        inotify = by_key(result, "inotify-link")[0]
+        self.assertEqual(inotify.probe_status, "proven")
+        self.assertEqual(inotify.severity, "blocker")
+
+    def test_positive_control_failure_is_not_proven(self):
+        sdp_root, project = self.fixture({"inotify_link": "fail"})
+        result = scan(project, sdp=sdp_root, probe=True)
+        inotify = by_key(result, "inotify-link")[0]
+        self.assertEqual(inotify.probe_status, "contradicted")
+        self.assertEqual(inotify.severity, "info")
+        self.assertIn("not confirmed", inotify.explanation)
+
+    def test_missing_qcc_is_error_not_proof(self):
+        sdp_root, project = self.fixture({})
+        (sdp_root / "host" / "linux" / "x86_64" / "usr" / "bin" / "qcc").unlink()
+        result = scan(project, sdp=sdp_root, probe=True)
+        statuses = {f.probe_status for f in result.findings}
+        self.assertEqual(statuses, {"error"})
+        self.assertEqual(result.probe_proven_count, 0)
+        self.assertEqual(by_key(result, "epoll")[0].severity, "blocker")
+        self.assertIn("qcc not found", result.probe.error)
+        self.assertIn("2 errors", result.probe.summary(result.findings, "aarch64le"))
+
+    def test_broken_toolchain_control_failure_is_error(self):
+        sdp_root, project = self.fixture({"control": "fail"})
+        result = scan(project, sdp=sdp_root, probe=True)
+        statuses = {f.probe_status for f in result.findings}
+        self.assertEqual(statuses, {"error"})
+        self.assertEqual(result.probe_proven_count, 0)
+        self.assertEqual(by_key(result, "inotify-link")[0].severity, "blocker")
+        self.assertIn("control compile failed", result.probe.error)
+
+    def test_timeout_is_error(self):
+        from portwise.probes import run_probes
+
+        sdp_root, project = self.fixture({"epoll": "hang"})
+        plain = scan(project, sdp=sdp_root)
+        findings, report = run_probes(
+            plain.findings, sdp_root, "aarch64le", timeout=0.5
+        )
+        epoll = [f for f in findings if f.rule_id == RULES_BY_KEY["epoll"].id][0]
+        self.assertEqual(epoll.probe_status, "error")
+        self.assertIn("timed out", epoll.explanation)
+        self.assertFalse(report.error)
+
+    def test_text_json_and_sarif_carry_probe_verdicts(self):
+        sdp_root, project = self.fixture({"epoll": "fail"})
+        text = run_cli(project, ["--sdp", str(sdp_root), "--probe"])
+        self.assertEqual(text.returncode, 1, text.stderr)
+        self.assertIn("[qcc-proven]", text.stdout)
+        self.assertIn("qcc probes (aarch64le): 2 proven, 0 contradicted, 0 errors",
+                      text.stdout)
+
+        payload = json.loads(
+            run_cli(
+                project, ["--sdp", str(sdp_root), "--probe", "--format", "json"]
+            ).stdout
+        )
+        probes = payload["summary"]["qcc_probes"]
+        self.assertEqual(probes["proven"], 2)
+        statuses = {f["rule"]: f["probe_status"] for f in payload["findings"]}
+        self.assertEqual(
+            statuses[RULES_BY_KEY["epoll"].id], "proven"
+        )
+
+        sarif = json.loads(
+            run_cli(
+                project, ["--sdp", str(sdp_root), "--probe", "--format", "sarif"]
+            ).stdout
+        )
+        messages = [
+            result["message"]["text"]
+            for result in sarif["runs"][0]["results"]
+        ]
+        self.assertTrue(any("qcc-proven" in message for message in messages))
+
+    def test_probe_without_sdp_is_usage_error(self):
+        proc = run_cli(LINUXY, ["--probe"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--probe requires a QNX SDP", proc.stderr)
+
+
+def build_fix_fixture(base):
+    """Copy samples/linuxy-app (never edit it in place) plus a fake SDP."""
+    project = base / "linuxy-copy"
+    shutil.copytree(LINUXY, project)
+    sdp_root = base / "sdp"
+    build_fake_sdp(sdp_root)
+    return project, sdp_root
+
+
+FIXED_RULE_KEYS = (
+    "librt", "libdl", "libpthread", "inotify-link", "socket-link",
+    "cxx-standard",
+)
+
+
+class FixTests(unittest.TestCase):
+    def fixture(self):
+        tempdir = Path(tempfile.mkdtemp(prefix="portwise-fix-test-"))
+        self.addCleanup(shutil.rmtree, tempdir, ignore_errors=True)
+        return build_fix_fixture(tempdir)
+
+    def test_safe_fixes_applied_and_rescanned(self):
+        from portwise.fixes import apply_fixes, plan_fixes
+
+        project, sdp_root = self.fixture()
+        before = scan(project, sdp=sdp_root)
+        source_before = (project / "main.c").read_bytes()
+        mode_before = (project / "Makefile").stat().st_mode
+
+        plan = plan_fixes(before)
+        apply_fixes(plan)
+
+        makefile = (project / "Makefile").read_text()
+        self.assertNotIn("-lrt", makefile)
+        self.assertNotIn("-ldl", makefile)
+        self.assertNotIn("-lpthread", makefile)
+        self.assertIn("-l fsnotify", makefile)
+        self.assertIn("-l socket", makefile)
+        cmake = (project / "CMakeLists.txt").read_text()
+        self.assertIn("CMAKE_CXX_STANDARD 17", cmake)
+
+        self.assertEqual((project / "main.c").read_bytes(), source_before)
+        self.assertEqual((project / "Makefile").stat().st_mode, mode_before)
+
+        after = scan(project, sdp=sdp_root)
+        remaining = {RULES_BY_ID[f.rule_id].key for f in after.findings}
+        for key in FIXED_RULE_KEYS:
+            self.assertNotIn(key, remaining)
+        self.assertLess(len(after.findings), len(before.findings))
+        # --fix leaves C sources and non-fixable rules alone
+        self.assertIn("pkg-config", remaining)
+        self.assertIn("uname-platform", remaining)
+
+    def test_second_fix_is_noop(self):
+        from portwise.fixes import apply_fixes, plan_fixes
+
+        project, sdp_root = self.fixture()
+        apply_fixes(plan_fixes(scan(project, sdp=sdp_root)))
+        hashes = tree_hashes(project)
+        plan = plan_fixes(scan(project, sdp=sdp_root))
+        self.assertEqual(plan.changes, [])
+        apply_fixes(plan)
+        self.assertEqual(tree_hashes(project), hashes)
+
+    def test_dry_run_writes_nothing(self):
+        project, sdp_root = self.fixture()
+        before = tree_hashes(project)
+        proc = run_cli(
+            project, ["--sdp", str(sdp_root), "--fix", "--dry-run"]
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("-lrt", proc.stdout)  # the diff shows the removal
+        self.assertIn("dry run: no files written", proc.stdout)
+        self.assertEqual(tree_hashes(project), before)
+
+    def test_dry_run_without_fix_is_usage_error(self):
+        proc = run_cli(LINUXY, ["--dry-run"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--dry-run requires --fix", proc.stderr)
+
+    def test_cmake_only_project_gets_bare_library(self):
+        from portwise.fixes import apply_fixes, plan_fixes
+
+        tempdir = Path(tempfile.mkdtemp(prefix="portwise-cmake-fix-"))
+        self.addCleanup(shutil.rmtree, tempdir, ignore_errors=True)
+        sdp_root = tempdir / "sdp"
+        build_fake_sdp(sdp_root)
+        project = tempdir / "app"
+        project.mkdir()
+        (project / "main.c").write_text(
+            "#include <regex.h>\n"
+            "int main(void) { regex_t r; return regcomp(&r, \"a\", 0); }\n"
+        )
+        (project / "CMakeLists.txt").write_text(
+            "add_executable(app main.c)\n"
+            "target_link_libraries(app PRIVATE m)\n"
+        )
+        result = scan(project, sdp=sdp_root)
+        self.assertTrue(by_key(result, "regex-link"))
+        apply_fixes(plan_fixes(result))
+        cmake = (project / "CMakeLists.txt").read_text()
+        self.assertIn("target_link_libraries(app PRIVATE m regex)", cmake)
+        after = scan(project, sdp=sdp_root)
+        self.assertEqual(by_key(after, "regex-link"), [])
 
 
 if __name__ == "__main__":

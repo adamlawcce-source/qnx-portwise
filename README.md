@@ -23,6 +23,15 @@ python3 -m portwise scan path/to/project --sdp /path/to/qnx800
 # Same, for an x86_64 target (default is aarch64le)
 python3 -m portwise scan path/to/project --sdp /path/to/qnx800 --arch x86_64
 
+# Let the real qcc compile/link a probe for each testable rule
+python3 -m portwise scan path/to/project --sdp /path/to/qnx800 --probe
+
+# Apply the safe, mechanical build-file fixes, then re-scan
+python3 -m portwise scan path/to/project --fix
+
+# Show the fix diffs without writing anything
+python3 -m portwise scan path/to/project --fix --dry-run
+
 # Machine-readable output
 python3 -m portwise scan path/to/project --format json
 python3 -m portwise scan path/to/project --format sarif --sdp /path/to/qnx800
@@ -48,8 +57,9 @@ Exit codes are the same for every format:
 
 - `0` — no blockers found (warnings/info may still be present)
 - `1` — at least one blocker
-- `2` — usage error, including an `--sdp` path that is not an SDP root or an
-  unknown `--format`
+- `2` — usage error, including an `--sdp` path that is not an SDP root, an
+  unknown `--format`, `--probe` without an SDP, or `--dry-run` without
+  `--fix`
 
 `--format json` emits one document with `tool`, `version`, `sdp` (or `null`),
 `summary` and `findings`; paths are relative to the scanned project.
@@ -105,6 +115,84 @@ easy ways for a header to *mention* a name without defining it: QNX 8.0's
 `signal.h` names `SA_RESTART` only inside a comment saying it is not
 supported, and `limits.h` explicitly `#undef`s `IOV_MAX`. Both rules are
 therefore verified as "not defined", which is what a preprocessor would see.
+
+## Compiler proof: `--probe`
+
+`--sdp` greps headers and libraries. `--probe` goes one step further and asks
+the real cross compiler in the SDP to build a minimal C program for the rule,
+then records what happened on the finding:
+
+- **`[qcc-proven]`** — the probe behaved exactly as the rule predicts.
+- **contradicted** — the probe did not behave as predicted. The finding is
+  kept, downgraded to info, and annotated with what happened; it is never
+  dropped.
+- **error** — the probe could not run (qcc missing, the toolchain's own
+  control compile failing, a timeout). The finding keeps its severity and is
+  **not** marked proven. Probe errors are counted separately in the summary.
+- **unchecked** — the rule has no probe (the default when `--probe` is off).
+
+33 rules have a probe. 30 are **must-fail** probes: the program is expected
+*not* to compile or link, because the API or library is absent. These include
+all the Linux-only header families (epoll, timerfd, signalfd, eventfd, io_uring,
+udev, systemd, netlink, evdev, fbdev, DRM, ALSA, Linux headers), process and
+scheduling APIs (clone, prctl, CPU affinity, `SCHED_DEADLINE`, futex, getcpu,
+`SIGEV_THREAD_ID`, raw syscalls, `backtrace`), memory and IPC (memfd, SysV IPC,
+mmap flags), `sendfile`, and the three `-l` flags QNX does not ship (`-lrt`,
+`-ldl`, `-lpthread`). Where a name is declared but disabled, the probe calls
+the function rather than only including the header, so the failure is the real
+link failure: SysV IPC calls `msgget()`; the `sendfile` probe calls it with
+`-l socket` and still fails because io-sock does not export the symbol.
+
+3 are **positive controls** (`inotify-link`, `socket-link`, `regex-link`).
+These back link-flag rules, so their semantics are the reverse: the probe is
+the rule's own remedy (`-l fsnotify`, `-l socket`, `-l regex`) and *must
+succeed*. Success is proof that the suggested flag works on this SDP;
+unexpected failure is reported as a contradiction, not as proof of a blocker.
+In short: for an **absence rule** the probe proves the breakage, and for a
+**link rule** the probe proves the remedy.
+
+A trivial control program is compiled first. If that fails, the toolchain is
+considered broken, the probes are all marked `error`, and one clear message is
+printed — a broken environment can never produce a false proof. Probes run
+sequentially, one per rule per scan, in a temporary directory that is always
+removed, with a 30-second timeout each. qcc is invoked directly with
+`QNX_HOST`/`QNX_TARGET` set from the SDP (the environment script is not
+sourced), and `--arch` selects the variant (`-Vgcc_ntoaarch64le` or
+`-Vgcc_ntox86_64`). The summary line gains
+`qcc probes (<arch>): N proven, M contradicted, K errors`; JSON adds a
+`qcc_probes` summary object and `probe_status` on every finding; SARIF notes
+proven/contradicted findings in the message.
+
+## Safe fixes: `--fix`
+
+`--fix` applies only mechanical edits to build files the scanner already
+reads; it never rewrites C/C++ source. It prints each changed file and what
+changed, writes nothing else (no `.bak` files), preserves permissions and line
+endings, and then re-scans so the summary and exit code reflect what is left.
+Running it twice is a no-op. `--dry-run` prints unified diffs and writes
+nothing; `--dry-run` without `--fix` is a usage error (exit 2). With
+`--format json` or `--format sarif`, the change log goes to stderr so stdout
+stays one parseable document.
+
+Fixes, each tied to an existing rule:
+
+- `-lrt`, `-ldl`, `-lpthread` — removed from Makefile-style link lines.
+- `inotify-link`, `socket-link`, `regex-link` — add `-l fsnotify`,
+  `-l socket` or `-l regex` to the first `LIBS`/`LDLIBS` assignment in a
+  Makefile, or append the bare name to the first `target_link_libraries()` in
+  CMake. If no safe insertion point exists, the rule is skipped and the reason
+  is printed. Skipped too when the installed SDP already contradicted the
+  link rule.
+- `cxx-standard` — `-std=c++11/14` and `-std=gnu++11/14` become C++17, and
+  `CMAKE_CXX_STANDARD 11/14` becomes 17.
+
+Not auto-fixed: `pkg-config` (it needs toolchain/sysroot configuration, not a
+text substitution) and every other rule. Bare `rt`, `dl`, `pthread` entries in
+`target_link_libraries()` are also **not** fixed: the scanner's build-scope
+patterns match `-l` form, so those bare names do not currently fire the rules.
+When both a Makefile and a CMakeLists.txt exist, the Makefile is preferred for
+flag additions (one edit silences the cross-file link rule, which reads all
+build files); the C++ standard bump is applied wherever the rule fired.
 
 ## What it checks
 
@@ -192,6 +280,15 @@ scans with zero findings and exit code 0.
 - **Without `--sdp`, claims are unchecked.** Every finding is then just the
   rule's assertion. That is why the tool makes the verification state explicit
   in both the text and the machine-readable output.
+- **`--probe` proves compile/link behaviour, not runtime behaviour.** It says
+  the installed qcc on this SDP and architecture rejects or accepts one minimal
+  program. It does not run the result, check semantics, cover the app's real
+  translation units, or prove anything about a different SDP release or
+  architecture. Probes are a small, auditable table in `portwise/probes.py`,
+  not a build of your project.
+- **`--fix` touches build files only.** It makes the listed mechanical edits;
+  it does not port source code, resolve link flags that arrive through unused
+  variables, or verify that the edited build actually builds.
 
 ## Rule sources and confidence tags
 
@@ -219,7 +316,11 @@ python3 -m unittest discover -s tests -v
 
 The suite builds fake mini-SDP trees in temporary directories, including
 regression cases for a `SA_RESTART` that appears only in a comment and an
-`IOV_MAX` that is `#undef`ed; no real SDP installation is required.
+`IOV_MAX` that is `#undef`ed; no real SDP installation is required. Probe tests
+use a fake qcc in the fake SDP's `host/.../bin` directory, so the proven /
+contradicted / error paths are covered without a cross compiler. Fix tests run
+on a copy of `samples/linuxy-app` and check the edits, idempotency, untouched C
+sources and that `--dry-run` leaves the tree byte-identical.
 
 ## License
 
